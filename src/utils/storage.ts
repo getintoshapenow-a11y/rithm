@@ -1,20 +1,46 @@
 import type {
   AppVibe,
+  CheckInEntry,
   CheckInSlot,
+  ConnectionStyleId,
+  ConnectionStylePreferences,
   CycleSettings,
   DailyLog,
+  FavoriteCategory,
+  LoveNoteState,
+  MoodTone,
   PartnerLifeStage,
+  PartnerPreferenceItem,
+  PartnerPreferencesProfile,
   RelationshipMilestone,
   ReminderSettings,
 } from '../types/cycle';
 import { getDayCheckIns, getOrderedLoggedSlots, toLocalDateString } from './cycleEngine';
-import { generateDemoLogs, generateDemoMilestones } from '../data/demoData';
+import {
+  generateDemoLogs,
+  generateDemoMilestones,
+  getDemoConnectionStyles,
+  getDemoLoveNoteState,
+  getDemoPreferencesProfile,
+} from '../data/demoData';
+import {
+  DEFAULT_CONNECTION_STYLES,
+  normalizeMoodTone,
+} from '../data/options';
+import {
+  createInitialLoveNoteState,
+  normalizeLoveNoteState,
+} from './loveNoteEngine';
+import { EMPTY_PREFERENCES_PROFILE } from './preferencesMatcher';
 import { DEFAULT_REMINDER_SETTINGS } from './reminderEngine';
 
 const LOGS_KEY = 'cyclecue_logs_v1';
 const MILESTONES_KEY = 'cyclecue_milestones_v1';
 const SETTINGS_KEY = 'cyclecue_settings_v1';
 const LIFE_STAGE_KEY = 'cyclecue_life_stage_v1';
+const CONNECTION_STYLES_KEY = 'cyclecue_connection_styles_v1';
+const PREFERENCES_PROFILE_KEY = 'cyclecue_preferences_profile_v1';
+const LOVE_NOTE_STATE_KEY = 'cyclecue_love_note_state_v1';
 const REMINDER_SETTINGS_KEY = 'cyclecue_reminder_settings_v1';
 const NUDGE_SNOOZE_DATE_KEY = 'cyclecue_nudge_snooze_date_v1';
 const NUDGE_SESSION_KEY = 'cyclecue_nudge_shown_session_v1';
@@ -23,6 +49,9 @@ const DEMO_ACTIVE_KEY = 'cyclecue_demo_active_v1';
 const BACKUP_USER_LOGS_KEY = 'cyclecue_user_logs_backup_v1';
 const BACKUP_USER_MILESTONES_KEY = 'cyclecue_user_milestones_backup_v1';
 const BACKUP_USER_LIFE_STAGE_KEY = 'cyclecue_user_life_stage_backup_v1';
+const BACKUP_USER_CONNECTION_STYLES_KEY = 'cyclecue_user_connection_styles_backup_v1';
+const BACKUP_USER_PREFERENCES_PROFILE_KEY = 'cyclecue_user_preferences_profile_backup_v1';
+const BACKUP_USER_LOVE_NOTE_STATE_KEY = 'cyclecue_user_love_note_state_backup_v1';
 const VIBE_KEY = 'cyclecue_vibe_v1';
 
 export const DEFAULT_SETTINGS: CycleSettings = {
@@ -74,14 +103,169 @@ export function saveLifeStage(stage: PartnerLifeStage): void {
   }
 }
 
+function isValidConnectionStyleId(val: unknown): val is ConnectionStyleId {
+  return (
+    val === 'words' ||
+    val === 'acts' ||
+    val === 'time' ||
+    val === 'touch' ||
+    val === 'gifts'
+  );
+}
+
+export function loadConnectionStyles(): ConnectionStylePreferences {
+  try {
+    const raw = localStorage.getItem(CONNECTION_STYLES_KEY);
+    if (!raw) return DEFAULT_CONNECTION_STYLES;
+    const parsed = JSON.parse(raw);
+    const primary = isValidConnectionStyleId(parsed?.primary)
+      ? parsed.primary
+      : DEFAULT_CONNECTION_STYLES.primary;
+    const secondary =
+      isValidConnectionStyleId(parsed?.secondary) && parsed.secondary !== primary
+        ? parsed.secondary
+        : null;
+    return { primary, secondary };
+  } catch {
+    return DEFAULT_CONNECTION_STYLES;
+  }
+}
+
+export function saveConnectionStyles(prefs: ConnectionStylePreferences): void {
+  try {
+    localStorage.setItem(CONNECTION_STYLES_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function isValidFavoriteCategory(val: unknown): val is FavoriteCategory {
+  return (
+    val === 'foods' ||
+    val === 'drinks' ||
+    val === 'restaurants' ||
+    val === 'activities' ||
+    val === 'treats'
+  );
+}
+
+function normalizePreferenceItems(
+  raw: unknown,
+  polarity: 'like' | 'dislike'
+): PartnerPreferenceItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: PartnerPreferenceItem[] = [];
+  for (const item of raw) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      typeof (item as PartnerPreferenceItem).text === 'string' &&
+      (item as PartnerPreferenceItem).text.trim().length > 0
+    ) {
+      const candidate = item as PartnerPreferenceItem;
+      items.push({
+        id:
+          typeof candidate.id === 'string' && candidate.id
+            ? candidate.id
+            : `${polarity}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        text: candidate.text.trim(),
+        polarity,
+        category:
+          polarity === 'like' && isValidFavoriteCategory(candidate.category)
+            ? candidate.category
+            : undefined,
+        loggedPhase: candidate.loggedPhase ?? 'Uncertain',
+        loggedDate: typeof candidate.loggedDate === 'string' ? candidate.loggedDate : '',
+        createdAt:
+          typeof candidate.createdAt === 'string'
+            ? candidate.createdAt
+            : new Date().toISOString(),
+      });
+    }
+  }
+  return items;
+}
+
+export function loadPreferencesProfile(): PartnerPreferencesProfile {
+  try {
+    const raw = localStorage.getItem(PREFERENCES_PROFILE_KEY);
+    if (!raw) return EMPTY_PREFERENCES_PROFILE;
+    const parsed = JSON.parse(raw);
+    return {
+      likes: normalizePreferenceItems(parsed?.likes, 'like'),
+      dislikes: normalizePreferenceItems(parsed?.dislikes, 'dislike'),
+    };
+  } catch {
+    return EMPTY_PREFERENCES_PROFILE;
+  }
+}
+
+export function savePreferencesProfile(profile: PartnerPreferencesProfile): void {
+  try {
+    localStorage.setItem(PREFERENCES_PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadLoveNoteState(
+  todayStr = toLocalDateString(new Date())
+): LoveNoteState {
+  try {
+    const raw = localStorage.getItem(LOVE_NOTE_STATE_KEY);
+    if (!raw) {
+      const initial = createInitialLoveNoteState(todayStr);
+      saveLoveNoteState(initial);
+      return initial;
+    }
+    return normalizeLoveNoteState(JSON.parse(raw), todayStr);
+  } catch {
+    return createInitialLoveNoteState(todayStr);
+  }
+}
+
+export function saveLoveNoteState(state: LoveNoteState): void {
+  try {
+    localStorage.setItem(LOVE_NOTE_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function normalizeMoodList(rawMoods: unknown): MoodTone[] {
+  if (!Array.isArray(rawMoods)) return [];
+  const seen = new Set<MoodTone>();
+  for (const m of rawMoods) {
+    const normalized = normalizeMoodTone(m);
+    if (normalized) seen.add(normalized);
+  }
+  return Array.from(seen);
+}
+
 function normalizeDailyLog(raw: DailyLog): DailyLog {
-  const checkIns = getDayCheckIns(raw);
+  const rawCheckIns = getDayCheckIns(raw);
+  const checkIns: Partial<Record<CheckInSlot, CheckInEntry>> = {};
+  const slots: CheckInSlot[] = ['morning', 'afternoon', 'evening'];
+  for (const s of slots) {
+    const entry = rawCheckIns[s];
+    if (!entry) continue;
+    checkIns[s] = {
+      ...entry,
+      moods: normalizeMoodList(entry.moods),
+    };
+  }
   return {
     ...raw,
-    moods: Array.isArray(raw.moods) ? raw.moods : [],
+    moods: normalizeMoodList(raw.moods),
     cues: Array.isArray(raw.cues) ? raw.cues : [],
     partnerResponses: Array.isArray(raw.partnerResponses) ? raw.partnerResponses : [],
     note: typeof raw.note === 'string' ? raw.note : '',
+    likes: Array.isArray(raw.likes)
+      ? raw.likes.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : [],
+    dislikes: Array.isArray(raw.dislikes)
+      ? raw.dislikes.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      : [],
     checkIns: Object.keys(checkIns).length > 0 ? checkIns : undefined,
   };
 }
@@ -166,12 +350,20 @@ export function enableDemoMode(
   currentLogs: DailyLog[],
   currentMilestones: RelationshipMilestone[],
   targetStage: PartnerLifeStage = 'standard',
-  currentLifeStage: PartnerLifeStage = 'standard'
+  currentLifeStage: PartnerLifeStage = 'standard',
+  currentConnectionStyles: ConnectionStylePreferences = DEFAULT_CONNECTION_STYLES,
+  currentPreferencesProfile: PartnerPreferencesProfile = EMPTY_PREFERENCES_PROFILE,
+  currentLoveNoteState?: LoveNoteState
 ): {
   logs: DailyLog[];
   milestones: RelationshipMilestone[];
   lifeStage: PartnerLifeStage;
+  connectionStyles: ConnectionStylePreferences;
+  preferencesProfile: PartnerPreferencesProfile;
+  loveNoteState: LoveNoteState;
 } {
+  const todayStr = toLocalDateString(new Date());
+  const noteToBackup = currentLoveNoteState ?? loadLoveNoteState(todayStr);
   try {
     if (!isDemoModeActive()) {
       localStorage.setItem(BACKUP_USER_LOGS_KEY, JSON.stringify(currentLogs));
@@ -180,33 +372,64 @@ export function enableDemoMode(
         JSON.stringify(currentMilestones)
       );
       localStorage.setItem(BACKUP_USER_LIFE_STAGE_KEY, currentLifeStage);
+      localStorage.setItem(
+        BACKUP_USER_CONNECTION_STYLES_KEY,
+        JSON.stringify(currentConnectionStyles)
+      );
+      localStorage.setItem(
+        BACKUP_USER_PREFERENCES_PROFILE_KEY,
+        JSON.stringify(currentPreferencesProfile)
+      );
+      localStorage.setItem(
+        BACKUP_USER_LOVE_NOTE_STATE_KEY,
+        JSON.stringify(noteToBackup)
+      );
     }
     localStorage.setItem(DEMO_ACTIVE_KEY, 'true');
   } catch {
     // Ignore
   }
-  const todayStr = toLocalDateString(new Date());
   const demoLogs = generateDemoLogs(todayStr, targetStage);
   const demoMilestones = generateDemoMilestones(todayStr, targetStage);
+  const demoStyles = getDemoConnectionStyles(targetStage);
+  const demoPrefs = getDemoPreferencesProfile(targetStage, todayStr);
+  const demoLoveNoteState = getDemoLoveNoteState(todayStr, targetStage);
   saveLogs(demoLogs);
   saveMilestones(demoMilestones);
   saveLifeStage(targetStage);
-  return { logs: demoLogs, milestones: demoMilestones, lifeStage: targetStage };
+  saveConnectionStyles(demoStyles);
+  savePreferencesProfile(demoPrefs);
+  saveLoveNoteState(demoLoveNoteState);
+  return {
+    logs: demoLogs,
+    milestones: demoMilestones,
+    lifeStage: targetStage,
+    connectionStyles: demoStyles,
+    preferencesProfile: demoPrefs,
+    loveNoteState: demoLoveNoteState,
+  };
 }
 
 export function disableDemoMode(): {
   logs: DailyLog[];
   milestones: RelationshipMilestone[];
   lifeStage: PartnerLifeStage;
+  connectionStyles: ConnectionStylePreferences;
+  preferencesProfile: PartnerPreferencesProfile;
+  loveNoteState: LoveNoteState;
 } {
+  const todayStr = toLocalDateString(new Date());
   let restoredLogs: DailyLog[] = [];
   let restoredMilestones: RelationshipMilestone[] = [];
   let restoredStage: PartnerLifeStage = 'standard';
+  let restoredStyles: ConnectionStylePreferences = DEFAULT_CONNECTION_STYLES;
+  let restoredPrefs: PartnerPreferencesProfile = EMPTY_PREFERENCES_PROFILE;
+  let restoredLoveNoteState: LoveNoteState = createInitialLoveNoteState(todayStr);
   try {
     const backupLogs = localStorage.getItem(BACKUP_USER_LOGS_KEY);
     if (backupLogs) {
       const parsed = JSON.parse(backupLogs);
-      if (Array.isArray(parsed)) restoredLogs = parsed;
+      if (Array.isArray(parsed)) restoredLogs = parsed.map(normalizeDailyLog);
     }
     const backupMilestones = localStorage.getItem(BACKUP_USER_MILESTONES_KEY);
     if (backupMilestones) {
@@ -221,22 +444,63 @@ export function disableDemoMode(): {
     ) {
       restoredStage = backupStage;
     }
+    const backupStyles = localStorage.getItem(BACKUP_USER_CONNECTION_STYLES_KEY);
+    if (backupStyles) {
+      const parsedS = JSON.parse(backupStyles);
+      if (isValidConnectionStyleId(parsedS?.primary)) {
+        restoredStyles = {
+          primary: parsedS.primary,
+          secondary:
+            isValidConnectionStyleId(parsedS?.secondary) &&
+            parsedS.secondary !== parsedS.primary
+              ? parsedS.secondary
+              : null,
+        };
+      }
+    }
+    const backupPrefs = localStorage.getItem(BACKUP_USER_PREFERENCES_PROFILE_KEY);
+    if (backupPrefs) {
+      const parsedP = JSON.parse(backupPrefs);
+      restoredPrefs = {
+        likes: normalizePreferenceItems(parsedP?.likes, 'like'),
+        dislikes: normalizePreferenceItems(parsedP?.dislikes, 'dislike'),
+      };
+    }
+    const backupLoveNote = localStorage.getItem(BACKUP_USER_LOVE_NOTE_STATE_KEY);
+    if (backupLoveNote) {
+      restoredLoveNoteState = normalizeLoveNoteState(
+        JSON.parse(backupLoveNote),
+        todayStr
+      );
+    }
     localStorage.removeItem(BACKUP_USER_LOGS_KEY);
     localStorage.removeItem(BACKUP_USER_MILESTONES_KEY);
     localStorage.removeItem(BACKUP_USER_LIFE_STAGE_KEY);
+    localStorage.removeItem(BACKUP_USER_CONNECTION_STYLES_KEY);
+    localStorage.removeItem(BACKUP_USER_PREFERENCES_PROFILE_KEY);
+    localStorage.removeItem(BACKUP_USER_LOVE_NOTE_STATE_KEY);
     localStorage.setItem(DEMO_ACTIVE_KEY, 'false');
   } catch {
     restoredLogs = [];
     restoredMilestones = [];
     restoredStage = 'standard';
+    restoredStyles = DEFAULT_CONNECTION_STYLES;
+    restoredPrefs = EMPTY_PREFERENCES_PROFILE;
+    restoredLoveNoteState = createInitialLoveNoteState(todayStr);
   }
   saveLogs(restoredLogs);
   saveMilestones(restoredMilestones);
   saveLifeStage(restoredStage);
+  saveConnectionStyles(restoredStyles);
+  savePreferencesProfile(restoredPrefs);
+  saveLoveNoteState(restoredLoveNoteState);
   return {
     logs: restoredLogs,
     milestones: restoredMilestones,
     lifeStage: restoredStage,
+    connectionStyles: restoredStyles,
+    preferencesProfile: restoredPrefs,
+    loveNoteState: restoredLoveNoteState,
   };
 }
 
@@ -347,6 +611,9 @@ export function clearAllData(): void {
     localStorage.removeItem(MILESTONES_KEY);
     localStorage.removeItem(SETTINGS_KEY);
     localStorage.removeItem(LIFE_STAGE_KEY);
+    localStorage.removeItem(CONNECTION_STYLES_KEY);
+    localStorage.removeItem(PREFERENCES_PROFILE_KEY);
+    localStorage.removeItem(LOVE_NOTE_STATE_KEY);
     localStorage.removeItem(REMINDER_SETTINGS_KEY);
     localStorage.removeItem(NUDGE_SNOOZE_DATE_KEY);
     localStorage.removeItem(SENT_NOTIFS_KEY);
@@ -354,6 +621,9 @@ export function clearAllData(): void {
     localStorage.removeItem(BACKUP_USER_LOGS_KEY);
     localStorage.removeItem(BACKUP_USER_MILESTONES_KEY);
     localStorage.removeItem(BACKUP_USER_LIFE_STAGE_KEY);
+    localStorage.removeItem(BACKUP_USER_CONNECTION_STYLES_KEY);
+    localStorage.removeItem(BACKUP_USER_PREFERENCES_PROFILE_KEY);
+    localStorage.removeItem(BACKUP_USER_LOVE_NOTE_STATE_KEY);
     sessionStorage.removeItem(NUDGE_SESSION_KEY);
   } catch {
     // Ignore
@@ -364,12 +634,18 @@ export function exportAsJSON(
   logs: DailyLog[],
   settings: CycleSettings,
   milestones: RelationshipMilestone[] = [],
-  lifeStage: PartnerLifeStage = 'standard'
+  lifeStage: PartnerLifeStage = 'standard',
+  connectionStyles: ConnectionStylePreferences = DEFAULT_CONNECTION_STYLES,
+  preferencesProfile: PartnerPreferencesProfile = EMPTY_PREFERENCES_PROFILE,
+  loveNoteState?: LoveNoteState
 ): void {
   const payload = {
     app: 'Rithm',
     exportedAt: new Date().toISOString(),
     lifeStage,
+    connectionStyles,
+    preferencesProfile,
+    loveNoteState: loveNoteState ?? loadLoveNoteState(),
     settings,
     milestones,
     logs: [...logs].sort((a, b) => a.date.localeCompare(b.date)),
@@ -398,6 +674,8 @@ export function exportAsCSV(logs: DailyLog[]): void {
     'Mood & Emotional Tone',
     'Physical & Behavioral Cues',
     'How I Responded',
+    'Liked / Helped',
+    'Disliked / Avoid',
     'Private Note',
     'Updated At',
   ];
@@ -429,6 +707,8 @@ export function exportAsCSV(logs: DailyLog[]): void {
       log.moods.join('; '),
       log.cues.join('; '),
       log.partnerResponses.join('; '),
+      (log.likes ?? []).join('; '),
+      (log.dislikes ?? []).join('; '),
       log.note,
       log.updatedAt,
     ];

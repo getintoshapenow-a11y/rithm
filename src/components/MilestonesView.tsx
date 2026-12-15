@@ -12,19 +12,33 @@ import {
 } from 'lucide-react';
 import type {
   AppVibe,
+  ConnectionStylePreferences,
+  CycleSettings,
+  CycleSummary,
+  DailyLog,
   EnrichedMilestone,
   MilestonePreset,
   PartnerLifeStage,
+  PartnerPreferencesProfile,
   RelationshipMilestone,
 } from '../types/cycle';
 import { formatReadableDate, toLocalDateString } from '../utils/cycleEngine';
 import { MILESTONE_PRESETS } from '../utils/milestonePlanner';
 import { getPhaseVisuals } from '../utils/phaseStyle';
 import type { VibeTheme } from '../utils/vibeTheme';
+import { EventPlannerCard } from './EventPlannerCard';
 
 interface MilestonesViewProps {
   enrichedMilestones: EnrichedMilestone[];
+  logs: DailyLog[];
+  settings: CycleSettings;
+  summary: CycleSummary;
   lifeStage: PartnerLifeStage;
+  connectionStyles: ConnectionStylePreferences;
+  preferencesProfile: PartnerPreferencesProfile;
+  initialPlannerDate?: string | null;
+  onConsumePlannerDate?: () => void;
+  onOpenFavoritesCheatsheet?: () => void;
   onSaveMilestone: (milestone: RelationshipMilestone) => void;
   onDeleteMilestone: (id: string) => void;
   onTogglePlanned: (id: string, occurrenceYear: number) => void;
@@ -36,7 +50,15 @@ interface MilestonesViewProps {
 
 export function MilestonesView({
   enrichedMilestones,
+  logs,
+  settings,
+  summary,
   lifeStage,
+  connectionStyles,
+  preferencesProfile,
+  initialPlannerDate,
+  onConsumePlannerDate,
+  onOpenFavoritesCheatsheet,
   onSaveMilestone,
   onDeleteMilestone,
   onTogglePlanned,
@@ -327,6 +349,21 @@ export function MilestonesView({
         )}
       </section>
 
+      <EventPlannerCard
+        logs={logs}
+        settings={settings}
+        summary={summary}
+        lifeStage={lifeStage}
+        connectionStyles={connectionStyles}
+        preferencesProfile={preferencesProfile}
+        initialDate={initialPlannerDate}
+        onConsumeInitialDate={onConsumePlannerDate}
+        onSaveAsMilestone={onSaveMilestone}
+        onOpenFavoritesCheatsheet={onOpenFavoritesCheatsheet}
+        vibe={vibe}
+        theme={theme}
+      />
+
       {enrichedMilestones.length === 0 ? (
         <section className={`rounded-xl border p-8 text-center ${theme.cardClass}`}>
           <CalendarHeart className={`mx-auto h-8 w-8 ${theme.accentText}`} aria-hidden="true" />
@@ -504,6 +541,13 @@ export function MilestonesView({
                   <h3 className={`text-base font-bold ${lifeStage === 'standard' ? phaseVisual.textClass : theme.accentText}`}>
                     {item.cycleTipTitle}
                   </h3>
+                  {(item.styleMatchLabel || item.preferenceNote) && (
+                    <p className={`mt-1 text-xs font-semibold ${theme.accentText}`}>
+                      {item.styleMatchLabel}
+                      {item.styleMatchLabel && item.preferenceNote ? ' · ' : ''}
+                      {item.preferenceNote}
+                    </p>
+                  )}
                   <p className={`mt-1.5 text-[15px] leading-relaxed ${theme.bodyText}`}>
                     {item.cycleTipDetail}
                   </p>

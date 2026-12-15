@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Database,
@@ -11,14 +11,21 @@ import {
 import { LIFE_STAGE_OPTIONS } from '../data/options';
 import type {
   AppVibe,
+  ConnectionStylePreferences,
+  CyclePhase,
   CycleSettings,
   DailyLog,
+  FavoriteCategory,
   PartnerLifeStage,
+  PartnerPreferencesProfile,
+  PreferencePolarity,
   RelationshipMilestone,
   ReminderSettings,
 } from '../types/cycle';
 import { exportAsCSV, exportAsJSON } from '../utils/storage';
 import type { VibeTheme } from '../utils/vibeTheme';
+import { ConnectionStyleSelector } from './ConnectionStyleSelector';
+import { HerFavoritesCheatsheet } from './HerFavoritesCheatsheet';
 import { RemindersPanel } from './RemindersPanel';
 
 export type SettingsModalTab = 'privacy' | 'reminders';
@@ -35,6 +42,18 @@ interface DataPrivacyModalProps {
   onSelectVibe: (vibe: AppVibe) => void;
   lifeStage: PartnerLifeStage;
   onSelectLifeStage: (stage: PartnerLifeStage) => void;
+  connectionStyles: ConnectionStylePreferences;
+  onUpdateConnectionStyles: (next: ConnectionStylePreferences) => void;
+  preferencesProfile: PartnerPreferencesProfile;
+  currentPhase: CyclePhase;
+  onAddPreference: (
+    polarity: PreferencePolarity,
+    text: string,
+    category?: FavoriteCategory
+  ) => void;
+  onRemovePreference: (id: string) => void;
+  focusFavorites?: boolean;
+  onConsumeFocusFavorites?: () => void;
   isDemoActive: boolean;
   onUpdateSettings: (next: CycleSettings) => void;
   onUpdateReminderSettings: (next: ReminderSettings) => void;
@@ -57,6 +76,14 @@ export function DataPrivacyModal({
   onSelectVibe,
   lifeStage,
   onSelectLifeStage,
+  connectionStyles,
+  onUpdateConnectionStyles,
+  preferencesProfile,
+  currentPhase,
+  onAddPreference,
+  onRemovePreference,
+  focusFavorites,
+  onConsumeFocusFavorites,
   isDemoActive,
   onUpdateSettings,
   onUpdateReminderSettings,
@@ -69,6 +96,7 @@ export function DataPrivacyModal({
   const [confirmReset, setConfirmReset] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsModalTab>(initialTab);
   const [demoStagePreview, setDemoStagePreview] = useState<PartnerLifeStage>(lifeStage);
+  const favoritesRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -81,6 +109,16 @@ export function DataPrivacyModal({
       setActiveTab(initialTab);
     }
   }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    if (isOpen && focusFavorites && activeTab === 'privacy') {
+      const id = window.setTimeout(() => {
+        favoritesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        onConsumeFocusFavorites?.();
+      }, 60);
+      return () => window.clearTimeout(id);
+    }
+  }, [isOpen, focusFavorites, activeTab, onConsumeFocusFavorites]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -107,7 +145,9 @@ export function DataPrivacyModal({
       }}
     >
       <div
-        className={`w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-t-2xl border p-6 shadow-2xl sm:rounded-2xl ${theme.cardClass}`}
+        className={`w-full ${
+          activeTab === 'privacy' ? 'max-w-2xl' : 'max-w-lg'
+        } max-h-[90vh] overflow-y-auto rounded-t-2xl border p-6 shadow-2xl sm:rounded-2xl ${theme.cardClass}`}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-2.5">
@@ -217,6 +257,26 @@ export function DataPrivacyModal({
               );
             })}
           </div>
+        </div>
+
+        <div className={`mt-6 border-t pt-5 ${theme.dividerClass}`}>
+          <ConnectionStyleSelector
+            connectionStyles={connectionStyles}
+            onUpdateConnectionStyles={onUpdateConnectionStyles}
+            theme={theme}
+            variant="modal"
+          />
+        </div>
+
+        <div ref={favoritesRef} className={`mt-6 border-t pt-5 ${theme.dividerClass}`}>
+          <HerFavoritesCheatsheet
+            preferencesProfile={preferencesProfile}
+            currentPhase={currentPhase}
+            lifeStage={lifeStage}
+            onAddPreference={onAddPreference}
+            onRemovePreference={onRemovePreference}
+            theme={theme}
+          />
         </div>
 
         <div className={`mt-6 border-t pt-5 space-y-3 ${theme.dividerClass}`}>
@@ -392,7 +452,16 @@ export function DataPrivacyModal({
             <button
               type="button"
               disabled={logs.length === 0 && milestones.length === 0}
-              onClick={() => exportAsJSON(logs, settings, milestones, lifeStage)}
+              onClick={() =>
+                exportAsJSON(
+                  logs,
+                  settings,
+                  milestones,
+                  lifeStage,
+                  connectionStyles,
+                  preferencesProfile
+                )
+              }
               className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${theme.secondaryBtn}`}
             >
               <Download className={`h-4 w-4 ${theme.accentText}`} aria-hidden="true" />

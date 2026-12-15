@@ -19,6 +19,12 @@ import type {
   SymptomClusterItem,
   TimeOfDayInsight,
 } from '../types/cycle';
+import {
+  isOffTrackResponse,
+  isPositiveCue,
+  isPositiveMood,
+  isSensitiveMood,
+} from '../data/options';
 
 export const CHECK_IN_SLOTS: Array<{
   slot: CheckInSlot;
@@ -55,7 +61,9 @@ export function getDayCheckIns(
     log.moods.length > 0 ||
     log.cues.length > 0 ||
     log.partnerResponses.length > 0 ||
-    log.note.trim().length > 0;
+    log.note.trim().length > 0 ||
+    (Array.isArray(log.likes) && log.likes.length > 0) ||
+    (Array.isArray(log.dislikes) && log.dislikes.length > 0);
   if (!hasLegacyContent) return {};
   const fallbackSlot = inferSlotFromIso(log.updatedAt);
   return {
@@ -65,6 +73,8 @@ export function getDayCheckIns(
       cues: log.cues,
       partnerResponses: log.partnerResponses,
       note: log.note,
+      likes: Array.isArray(log.likes) ? log.likes : [],
+      dislikes: Array.isArray(log.dislikes) ? log.dislikes : [],
       updatedAt: log.updatedAt,
     },
   };
@@ -103,6 +113,8 @@ export function buildAggregatedDayLog(params: {
   const moodSet = new Set<MoodTone>();
   const cueSet = new Set<PhysicalCue>();
   const responseSet = new Set<PartnerResponseTag>();
+  const likeMap = new Map<string, string>();
+  const dislikeMap = new Map<string, string>();
   const noteParts: string[] = [];
   let latestUpdated = new Date().toISOString();
 
@@ -114,6 +126,18 @@ export function buildAggregatedDayLog(params: {
     for (const m of entry.moods) moodSet.add(m);
     for (const c of entry.cues) cueSet.add(c);
     for (const r of entry.partnerResponses) responseSet.add(r);
+    for (const l of entry.likes ?? []) {
+      const trimmed = l.trim();
+      if (trimmed && !likeMap.has(trimmed.toLowerCase())) {
+        likeMap.set(trimmed.toLowerCase(), trimmed);
+      }
+    }
+    for (const d of entry.dislikes ?? []) {
+      const trimmed = d.trim();
+      if (trimmed && !dislikeMap.has(trimmed.toLowerCase())) {
+        dislikeMap.set(trimmed.toLowerCase(), trimmed);
+      }
+    }
     if (entry.note.trim()) {
       const label =
         entry.slot === 'morning'
@@ -137,6 +161,8 @@ export function buildAggregatedDayLog(params: {
     cues: Array.from(cueSet),
     partnerResponses: Array.from(responseSet),
     note: noteParts.join(' · '),
+    likes: Array.from(likeMap.values()),
+    dislikes: Array.from(dislikeMap.values()),
     updatedAt: latestUpdated,
   };
 }
@@ -536,7 +562,9 @@ export function analyzeCycleSummary(
       preCueCounts.set(c, (preCueCounts.get(c) ?? 0) + 1);
     }
     for (const r of log.partnerResponses) {
-      responseCountsInPre.set(r, (responseCountsInPre.get(r) ?? 0) + 1);
+      if (!isOffTrackResponse(r)) {
+        responseCountsInPre.set(r, (responseCountsInPre.get(r) ?? 0) + 1);
+      }
     }
   }
 
@@ -588,6 +616,28 @@ export function analyzeCycleSummary(
     .map(([label, count]) => ({ label, count }))
     .sort((a, b) => b.count - a.count);
 
+  const topUpliftingMoods = overallMoodCounts.filter((m) =>
+    isPositiveMood(m.label)
+  );
+  const topSensitiveMoods = overallMoodCounts.filter((m) =>
+    isSensitiveMood(m.label)
+  );
+  const upliftingMoodDaysCount = logs.filter((l) =>
+    l.moods.some((m) => isPositiveMood(m))
+  ).length;
+  const sensitiveMoodDaysCount = logs.filter((l) =>
+    l.moods.some((m) => isSensitiveMood(m))
+  ).length;
+
+  const topPositiveCues = overallCueCounts.filter((c) => isPositiveCue(c.label));
+  const topSensitiveCues = overallCueCounts.filter((c) => !isPositiveCue(c.label));
+  const positiveDaysCount = logs.filter((l) =>
+    l.cues.some((c) => isPositiveCue(c))
+  ).length;
+  const sensitiveDaysCount = logs.filter((l) =>
+    l.cues.some((c) => !isPositiveCue(c))
+  ).length;
+
   const helpfulResponsesInLateLuteal = Array.from(
     responseCountsInPre.entries()
   )
@@ -595,12 +645,37 @@ export function analyzeCycleSummary(
     .sort((a, b) => b.count - a.count);
 
   const overallResponseCounts = new Map<PartnerResponseTag, number>();
+  const overallOffTrackCounts = new Map<PartnerResponseTag, number>();
+  let offTrackDaysCount = 0;
+  let repairRecoveryCount = 0;
+
   for (const log of logs) {
+    let dayHasOffTrack = false;
     for (const r of log.partnerResponses) {
-      overallResponseCounts.set(r, (overallResponseCounts.get(r) ?? 0) + 1);
+      if (isOffTrackResponse(r)) {
+        dayHasOffTrack = true;
+        overallOffTrackCounts.set(r, (overallOffTrackCounts.get(r) ?? 0) + 1);
+      } else {
+        overallResponseCounts.set(r, (overallResponseCounts.get(r) ?? 0) + 1);
+      }
+    }
+    if (dayHasOffTrack) {
+      offTrackDaysCount += 1;
+      const recoveredSameOrNext = [0, 1, 2].some((offset) => {
+        const candidate = logsByDate.get(addDays(log.date, offset));
+        return Boolean(
+          candidate && candidate.partnerResponses.some((r) => !isOffTrackResponse(r))
+        );
+      });
+      if (recoveredSameOrNext) {
+        repairRecoveryCount += 1;
+      }
     }
   }
   const overallHelpfulResponses = Array.from(overallResponseCounts.entries())
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count);
+  const overallOffTrackResponses = Array.from(overallOffTrackCounts.entries())
     .map(([label, count]) => ({ label, count }))
     .sort((a, b) => b.count - a.count);
 
@@ -628,8 +703,19 @@ export function analyzeCycleSummary(
     multiSlotDaysCount,
     overallMoodCounts,
     overallCueCounts,
+    topUpliftingMoods,
+    topSensitiveMoods,
+    upliftingMoodDaysCount,
+    sensitiveMoodDaysCount,
+    topPositiveCues,
+    topSensitiveCues,
+    positiveDaysCount,
+    sensitiveDaysCount,
     helpfulResponsesInLateLuteal,
     overallHelpfulResponses,
+    overallOffTrackResponses,
+    offTrackDaysCount,
+    repairRecoveryCount,
   };
 }
 
@@ -655,14 +741,19 @@ function computeSymptomClusters(logs: DailyLog[]): SymptomClusterItem[] {
     (l.cues.includes('Sudden fatigue') ||
       l.cues.includes('Fatigue / Low energy') ||
       l.cues.includes('Lower social battery')) &&
-    (l.moods.includes('Low / Withdrawn') ||
-      l.moods.includes('Sensitive') ||
-      l.moods.includes('Irritable'));
+    (l.moods.includes('Flat / withdrawn') ||
+      l.moods.includes('Sensitive / teary') ||
+      l.moods.includes('Overwhelmed') ||
+      l.moods.includes('Irritable') ||
+      l.moods.includes('Low / Withdrawn') ||
+      l.moods.includes('Sensitive'));
 
   const isStressLoad = (l: DailyLog) =>
     l.cues.includes('High stress / Work pressure') &&
-    (l.moods.includes('Stressed') ||
+    (l.moods.includes('Anxious / tense') ||
+      l.moods.includes('Overwhelmed') ||
       l.moods.includes('Irritable') ||
+      l.moods.includes('Stressed') ||
       l.cues.includes('Restless sleep'));
 
   const defs: Array<{
@@ -815,6 +906,8 @@ function analyzeTimeOfDayPatterns(
   const isEveningDip = (entry: CheckInEntry) =>
     entry.cues.includes('Fatigue / Low energy') ||
     entry.cues.includes('Lower social battery') ||
+    entry.moods.includes('Flat / withdrawn') ||
+    entry.moods.includes('Overwhelmed') ||
     entry.moods.includes('Low / Withdrawn');
 
   const lateLutealEveningDips = lateLutealEvenings.filter((e) =>
@@ -862,8 +955,11 @@ function analyzeTimeOfDayPatterns(
       highStressDays += 1;
       const laterTension =
         pm?.moods.includes('Irritable') ||
+        pm?.moods.includes('Anxious / tense') ||
+        pm?.moods.includes('Overwhelmed') ||
         pm?.moods.includes('Stressed') ||
         eve?.moods.includes('Irritable') ||
+        eve?.moods.includes('Flat / withdrawn') ||
         eve?.moods.includes('Low / Withdrawn') ||
         eve?.cues.includes('Lower social battery');
       if (laterTension) {
@@ -908,12 +1004,20 @@ function analyzeTimeOfDayPatterns(
     });
   }
 
-  // 4. Follicular & Ovulation positive momentum across slots
+  // 4. Follicular & Ovulation positive momentum across slots (or overall uplifting check-ins)
   const highEnergyEntries = allEntries.filter(
     (e) =>
       (e.phase === 'Follicular' || e.phase === 'Ovulation') &&
-      (e.entry.moods.includes('Energized') ||
-        e.entry.moods.includes('Affectionate'))
+      !e.entry.moods.some((m) => isSensitiveMood(m)) &&
+      (e.entry.moods.some((m) => isPositiveMood(m)) ||
+        e.entry.cues.some((c) => isPositiveCue(c)))
+  );
+  const allPositiveEntries = allEntries.filter(
+    (e) =>
+      (e.entry.moods.some((m) => isPositiveMood(m)) ||
+        e.entry.cues.some((c) => isPositiveCue(c))) &&
+      !e.entry.moods.some((m) => isSensitiveMood(m)) &&
+      !e.entry.cues.some((c) => !isPositiveCue(c))
   );
   if (highEnergyEntries.length >= 2) {
     const bySlot: Record<CheckInSlot, number> = {
@@ -929,11 +1033,31 @@ function analyzeTimeOfDayPatterns(
     );
     insights.push({
       id: 'follicular-peak-slot',
-      headline: `Energized and affectionate check-ins peak in the ${slotLabels[peakSlot]} during Follicular & Ovulation`,
-      detail: `${bySlot[peakSlot]} of ${highEnergyEntries.length} high-energy Follicular/Ovulation check-ins were logged in the ${slotLabels[peakSlot]}—a natural window for active dates and deeper catch-ups.`,
+      headline: `Uplifting moods and high energy peak in the ${slotLabels[peakSlot]} during Follicular & Ovulation`,
+      detail: `${bySlot[peakSlot]} of ${highEnergyEntries.length} thriving Follicular/Ovulation check-ins appeared in the ${slotLabels[peakSlot]}—a prime window for fun dates, playful banter, and deeper connection.`,
       focusSlot: peakSlot,
       phaseContext: 'Follicular',
       sampleCount: highEnergyEntries.length,
+    });
+  } else if (allPositiveEntries.length >= 3) {
+    const bySlot: Record<CheckInSlot, number> = {
+      morning: 0,
+      afternoon: 0,
+      evening: 0,
+    };
+    for (const item of allPositiveEntries) {
+      bySlot[item.entry.slot] += 1;
+    }
+    const peakSlot = slotsOrder.reduce((best, cur) =>
+      bySlot[cur] > bySlot[best] ? cur : best
+    );
+    insights.push({
+      id: 'positive-peak-slot',
+      headline: `Warm, uplifting check-ins show up most often in the ${slotLabels[peakSlot]}`,
+      detail: `${bySlot[peakSlot]} of ${allPositiveEntries.length} uplifting check-ins were logged in the ${slotLabels[peakSlot]}—great timing for spontaneous plans, walks, or meaningful conversation.`,
+      focusSlot: peakSlot,
+      phaseContext: 'All Windows',
+      sampleCount: allPositiveEntries.length,
     });
   }
 
@@ -1047,11 +1171,15 @@ export function computeHabitStats(
     }
     if (slotEntries.length > 0) {
       for (const entry of slotEntries) {
-        totalSupportActions += entry.partnerResponses.length;
+        totalSupportActions += entry.partnerResponses.filter(
+          (r) => !isOffTrackResponse(r)
+        ).length;
         if (entry.note.trim().length > 0) notesCount += 1;
       }
     } else {
-      totalSupportActions += log.partnerResponses.length;
+      totalSupportActions += log.partnerResponses.filter(
+        (r) => !isOffTrackResponse(r)
+      ).length;
       if (log.note.trim().length > 0) notesCount += 1;
     }
   }

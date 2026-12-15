@@ -94,7 +94,7 @@ export function HeaderNav({
 
       <nav
         aria-label="Mobile navigation"
-        className={`fixed bottom-0 left-0 right-0 z-40 grid h-16 grid-cols-4 border-t backdrop-blur-md md:hidden ${theme.mobileNavBg}`}
+        className={`fixed bottom-12 left-3 right-3 z-40 grid h-16 grid-cols-4 rounded-xl border shadow-lg backdrop-blur-md md:hidden ${theme.mobileNavBg}`}
       >
         {NAV_ITEMS.map((item) => {
           const isActive = activeView === item.id;

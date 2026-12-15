@@ -4,6 +4,18 @@ export type AppVibe = 'minimalist' | 'tactical' | 'quest';
 
 export type PartnerLifeStage = 'standard' | 'perimenopause' | 'postmenopause';
 
+export type ConnectionStyleId =
+  | 'words'
+  | 'acts'
+  | 'time'
+  | 'touch'
+  | 'gifts';
+
+export interface ConnectionStylePreferences {
+  primary: ConnectionStyleId;
+  secondary: ConnectionStyleId | null;
+}
+
 export type MilestonePreset =
   | 'Birthday'
   | 'Anniversary'
@@ -16,15 +28,31 @@ export type MilestonePreset =
 export type PeriodStatus = 'yes' | 'no' | 'unsure';
 
 export type MoodTone =
+  | 'Warm & connected'
+  | 'Upbeat & optimistic'
+  | 'Playful & lighthearted'
+  | 'Calm & centered'
+  | 'Confident & energized'
+  | 'Grateful / appreciative'
+  | 'Anxious / tense'
+  | 'Irritable'
+  | 'Sensitive / teary'
+  | 'Overwhelmed'
+  | 'Flat / withdrawn'
   | 'Calm'
   | 'Energized'
   | 'Sensitive'
-  | 'Irritable'
   | 'Low / Withdrawn'
   | 'Stressed'
   | 'Affectionate';
 
 export type PhysicalCue =
+  | 'High energy / rested'
+  | 'Upbeat / playful'
+  | 'Calm & grounded'
+  | 'Affectionate / chatty'
+  | 'Feeling strong / comfortable'
+  | 'Focused / motivated'
   | 'Fatigue / Low energy'
   | 'Poor sleep'
   | 'Cravings'
@@ -38,12 +66,21 @@ export type PhysicalCue =
   | 'Temperature sensitivity';
 
 export type PartnerResponseTag =
-  | 'Gave space'
-  | 'Helped with chores'
-  | 'Planned a low-key night'
+  | 'Patient & present'
   | 'Listened without fixing'
+  | 'Helped with chores'
+  | 'Affectionate & warm'
+  | 'Calm & steady'
+  | 'Planned a low-key night'
+  | 'Gave space'
   | 'Checked in gently'
-  | 'Handled logistics / errands';
+  | 'Handled logistics / errands'
+  | 'Got impatient / snapped'
+  | 'Distracted / on phone'
+  | 'Tried to fix instead of listen'
+  | 'Got defensive / shut down'
+  | 'Forgot / dropped the ball'
+  | 'Stressed / low bandwidth';
 
 export type CyclePhase =
   | 'Menstrual'
@@ -60,6 +97,8 @@ export interface CheckInEntry {
   cues: PhysicalCue[];
   partnerResponses: PartnerResponseTag[];
   note: string;
+  likes?: string[];
+  dislikes?: string[];
   updatedAt: string; // ISO timestamp
 }
 
@@ -72,7 +111,33 @@ export interface DailyLog {
   cues: PhysicalCue[];
   partnerResponses: PartnerResponseTag[];
   note: string;
+  likes?: string[];
+  dislikes?: string[];
   updatedAt: string; // ISO timestamp
+}
+
+export type PreferencePolarity = 'like' | 'dislike';
+
+export type FavoriteCategory =
+  | 'foods'
+  | 'drinks'
+  | 'restaurants'
+  | 'activities'
+  | 'treats';
+
+export interface PartnerPreferenceItem {
+  id: string;
+  text: string;
+  polarity: PreferencePolarity;
+  category?: FavoriteCategory;
+  loggedPhase: CyclePhase | 'Wellness';
+  loggedDate: string; // YYYY-MM-DD
+  createdAt: string;
+}
+
+export interface PartnerPreferencesProfile {
+  likes: PartnerPreferenceItem[];
+  dislikes: PartnerPreferenceItem[];
 }
 
 export interface CycleSettings {
@@ -155,8 +220,19 @@ export interface CycleSummary {
   multiSlotDaysCount: number;
   overallMoodCounts: Array<{ label: MoodTone; count: number }>;
   overallCueCounts: Array<{ label: PhysicalCue; count: number }>;
+  topUpliftingMoods: Array<{ label: MoodTone; count: number }>;
+  topSensitiveMoods: Array<{ label: MoodTone; count: number }>;
+  upliftingMoodDaysCount: number;
+  sensitiveMoodDaysCount: number;
+  topPositiveCues: Array<{ label: PhysicalCue; count: number }>;
+  topSensitiveCues: Array<{ label: PhysicalCue; count: number }>;
+  positiveDaysCount: number;
+  sensitiveDaysCount: number;
   helpfulResponsesInLateLuteal: Array<{ label: PartnerResponseTag; count: number }>;
   overallHelpfulResponses: Array<{ label: PartnerResponseTag; count: number }>;
+  overallOffTrackResponses: Array<{ label: PartnerResponseTag; count: number }>;
+  offTrackDaysCount: number;
+  repairRecoveryCount: number;
 }
 
 export interface ThoughtfulGesture {
@@ -222,6 +298,8 @@ export interface EnrichedMilestone {
   cycleTipTitle: string;
   cycleTipDetail: string;
   cycleTipIdeas: string[];
+  styleMatchLabel?: string;
+  preferenceNote?: string;
 }
 
 export interface ReminderSettings {
@@ -246,3 +324,61 @@ export interface InAppNudge {
   milestoneId?: string;
   predictedPhase?: CyclePhase;
 }
+
+export interface LoveNoteState {
+  lastLoveNoteDate: string | null;
+  nextLoveNoteTargetDate: string;
+  givenCount: number;
+  recentDates: string[];
+}
+
+export interface LoveNoteSuggestion {
+  id: string;
+  topic: string;
+  angleLabel: string;
+  wording: string;
+  deliveryTip: string;
+  contextReason: string;
+}
+
+export type EventTimeWindow = 'morning' | 'afternoon' | 'evening' | 'fullday';
+
+export type EventPlanType =
+  | 'cozy_in'
+  | 'dinner_out'
+  | 'social_group'
+  | 'active_outdoors'
+  | 'milestone_surprise';
+
+export type TimingFitTier = 'prime' | 'adjustments' | 'low_bandwidth';
+
+export interface AlternativeDateSuggestion {
+  date: string;
+  phase: CyclePhase;
+  cycleDay: number | null;
+  fitTier: TimingFitTier;
+  fitBadge: string;
+  reason: string;
+}
+
+export interface EventDateAssessment {
+  date: string;
+  timeWindow: EventTimeWindow;
+  planType: EventPlanType;
+  projectedPhase: CyclePhase;
+  projectedCycleDay: number | null;
+  fitTier: TimingFitTier;
+  fitBadge: string;
+  verdictSummary: string;
+  patternContextNote: string;
+  betterDates: AlternativeDateSuggestion[];
+  playbook: {
+    pacingAndVenueTip: string;
+    howToShowUpBest: string;
+    whatToSayBeforehand: string;
+  };
+  matchedLikes: string[];
+  matchedDislikes: string[];
+  disclaimer: string;
+}
+

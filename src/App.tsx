@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, X } from 'lucide-react';
 import {
+  ConnectionStyleSelector,
+} from './components/ConnectionStyleSelector';
+import {
   DataPrivacyModal,
   type SettingsModalTab,
 } from './components/DataPrivacyModal';
@@ -13,13 +16,19 @@ import { ResponseGuideView } from './components/ResponseGuideView';
 import { SmartNudgeModal } from './components/SmartNudgeModal';
 import { UpcomingMilestonesBanner } from './components/UpcomingMilestonesBanner';
 import { VibeSwitcher } from './components/VibeSwitcher';
+import { DEFAULT_CONNECTION_STYLES } from './data/options';
 import type {
   AppVibe,
   AppView,
+  ConnectionStylePreferences,
   CycleSettings,
   DailyLog,
+  FavoriteCategory,
   InAppNudge,
+  LoveNoteState,
   PartnerLifeStage,
+  PartnerPreferencesProfile,
+  PreferencePolarity,
   RelationshipMilestone,
   ReminderSettings,
 } from './types/cycle';
@@ -30,7 +39,17 @@ import {
   getDefaultCheckInSlot,
   toLocalDateString,
 } from './utils/cycleEngine';
+import {
+  createInitialLoveNoteState,
+  markLoveNoteGiven,
+} from './utils/loveNoteEngine';
 import { enrichMilestones } from './utils/milestonePlanner';
+import {
+  addSinglePreferenceItem,
+  EMPTY_PREFERENCES_PROFILE,
+  removePreferenceItem,
+  upsertPreferencesFromEntry,
+} from './utils/preferencesMatcher';
 import {
   detectUpcomingPhaseShift,
   evaluateInAppNudge,
@@ -44,18 +63,24 @@ import {
   hasSentNotifKey,
   hasShownSessionNudge,
   isDemoModeActive,
+  loadConnectionStyles,
   loadLifeStage,
   loadLogs,
+  loadLoveNoteState,
   loadMilestones,
+  loadPreferencesProfile,
   loadReminderSettings,
   loadSettings,
   loadSnoozedDate,
   loadVibe,
   markSentNotifKey,
   markSessionNudgeShown,
+  saveConnectionStyles,
   saveLifeStage,
   saveLogs,
+  saveLoveNoteState,
   saveMilestones,
+  savePreferencesProfile,
   saveReminderSettings,
   saveSettings,
   saveSnoozedDate,
@@ -72,18 +97,26 @@ export default function App() {
   const [lifeStage, setLifeStage] = useState<PartnerLifeStage>(() =>
     loadLifeStage()
   );
+  const [connectionStyles, setConnectionStyles] =
+    useState<ConnectionStylePreferences>(() => loadConnectionStyles());
+  const [preferencesProfile, setPreferencesProfile] =
+    useState<PartnerPreferencesProfile>(() => loadPreferencesProfile());
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [logs, setLogs] = useState<DailyLog[]>(() => loadLogs());
   const [milestones, setMilestones] = useState<RelationshipMilestone[]>(() =>
     loadMilestones()
   );
   const [settings, setSettings] = useState<CycleSettings>(() => loadSettings());
+  const [loveNoteState, setLoveNoteState] = useState<LoveNoteState>(() =>
+    loadLoveNoteState(todayStr)
+  );
   const [reminderSettings, setReminderSettings] = useState<ReminderSettings>(() =>
     loadReminderSettings()
   );
   const [demoActive, setDemoActive] = useState<boolean>(() => isDemoModeActive());
   const [privacyOpen, setPrivacyOpen] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<SettingsModalTab>('privacy');
+  const [focusFavorites, setFocusFavorites] = useState<boolean>(false);
   const [activeNudge, setActiveNudge] = useState<InAppNudge | null>(null);
   const [scheduledBanner, setScheduledBanner] = useState<{
     id: string;
@@ -125,7 +158,9 @@ export default function App() {
         settings,
         todayStr,
         activeVibe,
-        lifeStage
+        lifeStage,
+        connectionStyles,
+        preferencesProfile
       ),
     [
       milestones,
@@ -136,6 +171,8 @@ export default function App() {
       todayStr,
       activeVibe,
       lifeStage,
+      connectionStyles,
+      preferencesProfile,
     ]
   );
 
@@ -174,13 +211,80 @@ export default function App() {
     saveLifeStage(nextStage);
   };
 
-  const handleSaveLog = (entry: DailyLog) => {
-    setLogs((prev) => {
-      const next = prev.filter((item) => item.date !== entry.date);
-      next.push(entry);
-      next.sort((a, b) => a.date.localeCompare(b.date));
-      saveLogs(next);
+  const handleUpdateConnectionStyles = (next: ConnectionStylePreferences) => {
+    setConnectionStyles(next);
+    saveConnectionStyles(next);
+  };
+
+  const handleMarkLoveNoteGiven = () => {
+    setLoveNoteState((prev) => {
+      const next = markLoveNoteGiven(prev, todayStr);
+      saveLoveNoteState(next);
       return next;
+    });
+  };
+
+  const handleSaveLog = (
+    entry: DailyLog,
+    slotLikes?: string[],
+    slotDislikes?: string[],
+    likeCategories?: Record<string, FavoriteCategory>
+  ) => {
+    const nextLogs = logs.filter((item) => item.date !== entry.date);
+    nextLogs.push(entry);
+    nextLogs.sort((a, b) => a.date.localeCompare(b.date));
+    saveLogs(nextLogs);
+    setLogs(nextLogs);
+
+    const likesToUpsert = slotLikes ?? [];
+    const dislikesToUpsert = slotDislikes ?? [];
+    if (likesToUpsert.length > 0 || dislikesToUpsert.length > 0) {
+      const entryPhase = analyzeCycleSummary(nextLogs, settings, entry.date)
+        .currentEstimate.phase;
+      setPreferencesProfile((prev) => {
+        const updated = upsertPreferencesFromEntry(prev, {
+          likes: likesToUpsert,
+          dislikes: dislikesToUpsert,
+          likeCategories,
+          phase: entryPhase,
+          lifeStage,
+          dateStr: entry.date,
+        });
+        savePreferencesProfile(updated);
+        return updated;
+      });
+    }
+  };
+
+  const handleAddPreferenceItem = (
+    polarity: PreferencePolarity,
+    text: string,
+    category?: FavoriteCategory
+  ) => {
+    const contextPhase =
+      activeView === 'log'
+        ? summary.currentEstimate.phase
+        : todaySummary.currentEstimate.phase;
+    const contextDate = activeView === 'log' ? selectedDate : todayStr;
+    setPreferencesProfile((prev) => {
+      const updated = addSinglePreferenceItem(prev, {
+        text,
+        polarity,
+        category,
+        phase: contextPhase,
+        lifeStage,
+        dateStr: contextDate,
+      });
+      savePreferencesProfile(updated);
+      return updated;
+    });
+  };
+
+  const handleRemovePreferenceItem = (id: string) => {
+    setPreferencesProfile((prev) => {
+      const updated = removePreferenceItem(prev, id);
+      savePreferencesProfile(updated);
+      return updated;
     });
   };
 
@@ -238,7 +342,14 @@ export default function App() {
   };
 
   const openSettingsModal = (tab: SettingsModalTab) => {
+    setFocusFavorites(false);
     setSettingsTab(tab);
+    setPrivacyOpen(true);
+  };
+
+  const openFavoritesCheatsheet = () => {
+    setSettingsTab('privacy');
+    setFocusFavorites(true);
     setPrivacyOpen(true);
   };
 
@@ -485,10 +596,21 @@ export default function App() {
   };
 
   const handlePreviewDemoStage = (targetStage: PartnerLifeStage) => {
-    const demo = enableDemoMode(logs, milestones, targetStage, lifeStage);
+    const demo = enableDemoMode(
+      logs,
+      milestones,
+      targetStage,
+      lifeStage,
+      connectionStyles,
+      preferencesProfile,
+      loveNoteState
+    );
     setLogs(demo.logs);
     setMilestones(demo.milestones);
     setLifeStage(demo.lifeStage);
+    setConnectionStyles(demo.connectionStyles);
+    setPreferencesProfile(demo.preferencesProfile);
+    setLoveNoteState(demo.loveNoteState);
     setDemoActive(true);
   };
 
@@ -498,6 +620,9 @@ export default function App() {
       setLogs(restored.logs);
       setMilestones(restored.milestones);
       setLifeStage(restored.lifeStage);
+      setConnectionStyles(restored.connectionStyles);
+      setPreferencesProfile(restored.preferencesProfile);
+      setLoveNoteState(restored.loveNoteState);
       setDemoActive(false);
     } else {
       handlePreviewDemoStage(lifeStage);
@@ -510,6 +635,9 @@ export default function App() {
     setMilestones([]);
     setSettings(DEFAULT_SETTINGS);
     setLifeStage('standard');
+    setConnectionStyles(DEFAULT_CONNECTION_STYLES);
+    setPreferencesProfile(EMPTY_PREFERENCES_PROFILE);
+    setLoveNoteState(createInitialLoveNoteState(todayStr));
     setReminderSettings(DEFAULT_REMINDER_SETTINGS);
     setDemoActive(false);
     setSelectedDate(todayStr);
@@ -517,9 +645,16 @@ export default function App() {
     setScheduledBanner(null);
   };
 
+  const [plannerDate, setPlannerDate] = useState<string | null>(null);
+
   const handleEditDateFromPatterns = (date: string) => {
     setSelectedDate(date);
     setActiveView('log');
+  };
+
+  const handleCheckDateInPlanner = (date: string) => {
+    setPlannerDate(date);
+    setActiveView('milestones');
   };
 
   return (
@@ -531,7 +666,7 @@ export default function App() {
         theme={theme}
       />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-5 pb-24 sm:px-6 sm:pt-7 md:pb-12 lg:px-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-5 pb-36 sm:px-6 sm:pt-7 md:pb-12 lg:px-8">
         <VibeSwitcher
           activeVibe={activeVibe}
           onSelectVibe={handleSelectVibe}
@@ -539,6 +674,15 @@ export default function App() {
           onSelectLifeStage={handleSelectLifeStage}
           theme={theme}
         />
+
+        {activeView === 'log' && (
+          <ConnectionStyleSelector
+            connectionStyles={connectionStyles}
+            onUpdateConnectionStyles={handleUpdateConnectionStyles}
+            theme={theme}
+            variant="banner"
+          />
+        )}
 
         {activeVibe === 'quest' && (
           <QuestProgressStrip
@@ -618,17 +762,24 @@ export default function App() {
               summary={summary}
               settings={settings}
               lifeStage={lifeStage}
+              connectionStyles={connectionStyles}
+              preferencesProfile={preferencesProfile}
+              onAddPreference={handleAddPreferenceItem}
+              onRemovePreference={handleRemovePreferenceItem}
               onSaveLog={handleSaveLog}
               onDeleteLog={handleDeleteLog}
               onUpdateSettings={handleUpdateSettings}
               onGoToPatterns={() => setActiveView('patterns')}
               onGoToGuide={() => setActiveView('guide')}
               onOpenReminders={() => openSettingsModal('reminders')}
+              onOpenFavoritesCheatsheet={openFavoritesCheatsheet}
               notificationsEnabled={reminderSettings.notificationsEnabled}
               discreetMode={reminderSettings.discreetMode}
               onLoadDemoStage={handlePreviewDemoStage}
               isDemoActive={demoActive}
               totalLogsCount={logs.length}
+              loveNoteState={loveNoteState}
+              onMarkNoteGiven={handleMarkLoveNoteGiven}
               vibe={activeVibe}
               theme={theme}
             />
@@ -642,6 +793,7 @@ export default function App() {
             summary={todaySummary}
             lifeStage={lifeStage}
             onEditDate={handleEditDateFromPatterns}
+            onCheckDateInPlanner={handleCheckDateInPlanner}
             onEnableDemo={() => {
               if (!demoActive) handleToggleDemo();
             }}
@@ -656,6 +808,8 @@ export default function App() {
             summary={todaySummary}
             todayLog={logsByDate.get(todayStr) ?? logsByDate.get(selectedDate)}
             lifeStage={lifeStage}
+            connectionStyles={connectionStyles}
+            preferencesProfile={preferencesProfile}
             vibe={activeVibe}
             theme={theme}
           />
@@ -664,13 +818,21 @@ export default function App() {
         {activeView === 'milestones' && (
           <MilestonesView
             enrichedMilestones={enrichedMilestones}
+            logs={logs}
+            settings={settings}
+            summary={todaySummary}
             lifeStage={lifeStage}
+            connectionStyles={connectionStyles}
+            preferencesProfile={preferencesProfile}
+            initialPlannerDate={plannerDate}
+            onConsumePlannerDate={() => setPlannerDate(null)}
             onSaveMilestone={handleSaveMilestone}
             onDeleteMilestone={handleDeleteMilestone}
             onTogglePlanned={handleToggleMilestonePlanned}
             onEnableDemo={() => {
               if (!demoActive) handleToggleDemo();
             }}
+            onOpenFavoritesCheatsheet={openFavoritesCheatsheet}
             isDemoActive={demoActive}
             vibe={activeVibe}
             theme={theme}
@@ -723,7 +885,12 @@ export default function App() {
       <DataPrivacyModal
         isOpen={privacyOpen}
         initialTab={settingsTab}
-        onClose={() => setPrivacyOpen(false)}
+        focusFavorites={focusFavorites}
+        onConsumeFocusFavorites={() => setFocusFavorites(false)}
+        onClose={() => {
+          setPrivacyOpen(false);
+          setFocusFavorites(false);
+        }}
         logs={logs}
         milestones={milestones}
         settings={settings}
@@ -732,6 +899,16 @@ export default function App() {
         onSelectVibe={handleSelectVibe}
         lifeStage={lifeStage}
         onSelectLifeStage={handleSelectLifeStage}
+        connectionStyles={connectionStyles}
+        onUpdateConnectionStyles={handleUpdateConnectionStyles}
+        preferencesProfile={preferencesProfile}
+        currentPhase={
+          activeView === 'log'
+            ? summary.currentEstimate.phase
+            : todaySummary.currentEstimate.phase
+        }
+        onAddPreference={handleAddPreferenceItem}
+        onRemovePreference={handleRemovePreferenceItem}
         isDemoActive={demoActive}
         onUpdateSettings={handleUpdateSettings}
         onUpdateReminderSettings={handleUpdateReminderSettings}

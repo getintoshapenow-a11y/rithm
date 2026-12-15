@@ -109,6 +109,21 @@ export function UpcomingMilestonesBanner({
                   {item.cycleTipDetail}
                 </p>
 
+                {item.styleMatchLabel && item.cycleTipIdeas[0] && (
+                  <p className={`text-xs leading-relaxed ${theme.mutedText}`}>
+                    <span className={`font-semibold ${theme.accentText}`}>
+                      {item.styleMatchLabel}:
+                    </span>{' '}
+                    {item.cycleTipIdeas[0]}
+                  </p>
+                )}
+
+                {item.preferenceNote && (
+                  <p className={`text-xs font-medium leading-relaxed ${theme.accentText}`}>
+                    Tailored to her memory: {item.preferenceNote}
+                  </p>
+                )}
+
                 {item.milestone.notes && (
                   <p className={`text-sm ${theme.mutedText}`}>
                     Note: {item.milestone.notes}

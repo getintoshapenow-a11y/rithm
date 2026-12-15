@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  CalendarCheck2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -28,6 +29,12 @@ import {
   getOrderedLoggedSlots,
   toLocalDateString,
 } from '../utils/cycleEngine';
+import {
+  isOffTrackResponse,
+  isPositiveCue,
+  isPositiveMood,
+  isSensitiveMood,
+} from '../data/options';
 import { getPhaseVisuals } from '../utils/phaseStyle';
 import type { VibeTheme } from '../utils/vibeTheme';
 
@@ -37,6 +44,7 @@ interface PatternsViewProps {
   summary: CycleSummary;
   lifeStage: PartnerLifeStage;
   onEditDate: (date: string) => void;
+  onCheckDateInPlanner?: (date: string) => void;
   onEnableDemo: () => void;
   isDemoActive: boolean;
   vibe: AppVibe;
@@ -49,6 +57,7 @@ export function PatternsView({
   summary,
   lifeStage,
   onEditDate,
+  onCheckDateInPlanner,
   onEnableDemo,
   isDemoActive,
   vibe,
@@ -151,11 +160,18 @@ export function PatternsView({
             dayLog.cues.includes('Fatigue / Low energy') ||
             dayLog.cues.includes('Lower social battery'))
       );
+      const hasPositive = Boolean(
+        dayLog &&
+          (dayLog.cues.some((c) => isPositiveCue(c)) ||
+            dayLog.moods.some((m) => isPositiveMood(m))) &&
+          !dayLog.moods.some((m) => isSensitiveMood(m))
+      );
       items.push({
         date: dateStr,
         logged: Boolean(dayLog),
         hasThermalSleep,
         hasFatigueFog,
+        hasPositive,
       });
     }
     return items;
@@ -492,6 +508,16 @@ export function PatternsView({
                     dayLog.cues.includes('Fatigue / Low energy') ||
                     dayLog.cues.includes('Lower social battery'))
               );
+              const hasPositive = Boolean(
+                dayLog &&
+                  (dayLog.cues.some((c) => isPositiveCue(c)) ||
+                    dayLog.moods.some((m) => isPositiveMood(m)))
+              );
+              const hasSensitive = Boolean(
+                dayLog &&
+                  (dayLog.cues.some((c) => !isPositiveCue(c)) ||
+                    dayLog.moods.some((m) => isSensitiveMood(m)))
+              );
 
               if (lifeStage !== 'standard') {
                 const nonStdCellClass = dayLog
@@ -503,7 +529,11 @@ export function PatternsView({
                       ? vibe === 'tactical'
                         ? 'border-violet-500/60 bg-violet-950/35 text-violet-100'
                         : 'border-violet-300 bg-violet-50/80 text-violet-950'
-                      : theme.activeChoice
+                      : hasPositive
+                        ? vibe === 'tactical'
+                          ? 'border-emerald-500/60 bg-emerald-950/35 text-emerald-100'
+                          : 'border-emerald-300 bg-emerald-50/90 text-emerald-950'
+                        : theme.activeChoice
                   : `${theme.subCardClass} ${theme.mutedText}`;
 
                 return (
@@ -535,13 +565,19 @@ export function PatternsView({
                     </div>
 
                     <div className="flex w-full items-center justify-end gap-1 text-xs">
+                      {hasPositive && (
+                        <span
+                          className={`h-2 w-2 rounded-full ${vibe === 'tactical' ? 'bg-emerald-400' : 'bg-emerald-600'}`}
+                          title="Positive / energized cue"
+                        />
+                      )}
                       {hasSleepOrThermal && (
                         <span
                           className={`h-2 w-2 rounded-full ${vibe === 'tactical' ? 'bg-amber-400' : 'bg-amber-600'}`}
                           title="Sleep or temperature cue"
                         />
                       )}
-                      {dayLog && (
+                      {dayLog && !hasPositive && !hasSleepOrThermal && (
                         <span
                           className={`h-2 w-2 rounded-full ${vibe === 'tactical' ? 'bg-cyan-400' : 'bg-teal-700'}`}
                           title="Observation logged"
@@ -592,10 +628,26 @@ export function PatternsView({
                       {est.cycleDay ? `D${est.cycleDay}` : ''}
                     </span>
                     {dayLog && (
-                      <span
-                        className={`h-2 w-2 rounded-full ${vibe === 'tactical' ? 'bg-cyan-400' : 'bg-teal-700'}`}
-                        title="Observation logged"
-                      />
+                      <span className="flex items-center gap-0.5">
+                        {hasPositive && (
+                          <span
+                            className={`h-2 w-2 rounded-full ${vibe === 'tactical' ? 'bg-emerald-400' : 'bg-emerald-600'}`}
+                            title="Positive / energized cues logged"
+                          />
+                        )}
+                        {hasSensitive && (
+                          <span
+                            className={`h-2 w-2 rounded-full ${vibe === 'tactical' ? 'bg-amber-400' : 'bg-amber-600'}`}
+                            title="Low-energy / sensitive cues logged"
+                          />
+                        )}
+                        {!hasPositive && !hasSensitive && (
+                          <span
+                            className={`h-2 w-2 rounded-full ${vibe === 'tactical' ? 'bg-cyan-400' : 'bg-teal-700'}`}
+                            title="Observation logged"
+                          />
+                        )}
+                      </span>
                     )}
                   </div>
                 </button>
@@ -614,19 +666,27 @@ export function PatternsView({
                 )
               )}
               <div className="flex items-center gap-1.5">
-                <span className={`h-2.5 w-2.5 rounded-full ${vibe === 'tactical' ? 'bg-cyan-400' : 'bg-teal-700'}`} />
-                <span>Logged note/mood</span>
+                <span className={`h-2.5 w-2.5 rounded-full ${vibe === 'tactical' ? 'bg-emerald-400' : 'bg-emerald-600'}`} />
+                <span>Positive cues &amp; moods</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className={`h-2.5 w-2.5 rounded-full ${vibe === 'tactical' ? 'bg-amber-400' : 'bg-amber-600'}`} />
+                <span>Sensitive cues &amp; moods</span>
               </div>
             </div>
           ) : (
             <div className={`mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-4 text-sm ${theme.dividerClass} ${theme.bodyText}`}>
               <div className="flex items-center gap-1.5">
-                <span className={`h-2.5 w-2.5 rounded-full ${vibe === 'tactical' ? 'bg-cyan-400' : 'bg-teal-700'}`} />
-                <span>Logged check-in</span>
+                <span className={`h-2.5 w-2.5 rounded-full ${vibe === 'tactical' ? 'bg-emerald-400' : 'bg-emerald-600'}`} />
+                <span>Positive / uplifting</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className={`h-2.5 w-2.5 rounded-full ${vibe === 'tactical' ? 'bg-amber-400' : 'bg-amber-600'}`} />
                 <span>Sleep / temperature signal</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className={`h-2.5 w-2.5 rounded-full ${vibe === 'tactical' ? 'bg-cyan-400' : 'bg-teal-700'}`} />
+                <span>Other check-in</span>
               </div>
               {lifeStage === 'perimenopause' && (
                 <div className="flex items-center gap-1.5">
@@ -669,14 +729,27 @@ export function PatternsView({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => onEditDate(inspectedDate)}
-                className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border px-3.5 py-2 text-sm font-semibold whitespace-nowrap ${theme.secondaryBtn}`}
-              >
-                <Edit3 className="h-4 w-4" aria-hidden="true" />
-                <span>{inspectedLog ? 'Edit log' : 'Log this day'}</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {onCheckDateInPlanner && (
+                  <button
+                    type="button"
+                    onClick={() => onCheckDateInPlanner(inspectedDate)}
+                    className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-semibold whitespace-nowrap ${theme.secondaryBtn}`}
+                  >
+                    <CalendarCheck2 className={`h-4 w-4 ${theme.accentText}`} aria-hidden="true" />
+                    <span>Check Date</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onEditDate(inspectedDate)}
+                  className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border px-3.5 py-2 text-sm font-semibold whitespace-nowrap ${theme.secondaryBtn}`}
+                >
+                  <Edit3 className="h-4 w-4" aria-hidden="true" />
+                  <span>{inspectedLog ? 'Edit log' : 'Log this day'}</span>
+                </button>
+              </div>
             </div>
 
             {inspectedLog ? (
@@ -723,20 +796,80 @@ export function PatternsView({
                                 {slotMeta?.label ?? slot}
                               </p>
                               {entry.moods.length > 0 && (
-                                <p className={`text-sm font-medium ${theme.headingText}`}>
-                                  {entry.moods.join(' · ')}
-                                </p>
+                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                  {entry.moods.map((mood) => {
+                                    const pos = isPositiveMood(mood);
+                                    return (
+                                      <span
+                                        key={mood}
+                                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                                          pos
+                                            ? theme.isDark
+                                              ? 'border-emerald-700/80 bg-emerald-950/60 text-emerald-100'
+                                              : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                                            : theme.isDark
+                                              ? 'border-amber-700/70 bg-rose-950/50 text-amber-100'
+                                              : 'border-rose-300 bg-amber-50 text-rose-950'
+                                        }`}
+                                      >
+                                        {mood}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
                               )}
                               {entry.cues.length > 0 && (
-                                <p className={`text-sm ${theme.bodyText}`}>
-                                  {entry.cues.join(' · ')}
-                                </p>
+                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                  {entry.cues.map((cue) => {
+                                    const pos = isPositiveCue(cue);
+                                    return (
+                                      <span
+                                        key={cue}
+                                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                                          pos
+                                            ? theme.isDark
+                                              ? 'border-emerald-700/80 bg-emerald-950/60 text-emerald-100'
+                                              : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                                            : theme.isDark
+                                              ? 'border-amber-700/70 bg-amber-950/45 text-amber-100'
+                                              : 'border-amber-300 bg-amber-50 text-amber-950'
+                                        }`}
+                                      >
+                                        {cue}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
                               )}
-                              {entry.partnerResponses.length > 0 && (
-                                <p className={`text-xs font-semibold ${theme.accentText}`}>
-                                  Showed up: {entry.partnerResponses.join(' · ')}
-                                </p>
-                              )}
+                              {(() => {
+                                const grounded = entry.partnerResponses.filter(
+                                  (r) => !isOffTrackResponse(r)
+                                );
+                                const offTrack = entry.partnerResponses.filter(
+                                  (r) => isOffTrackResponse(r)
+                                );
+                                if (grounded.length === 0 && offTrack.length === 0) {
+                                  return null;
+                                }
+                                return (
+                                  <div className="space-y-1 pt-0.5">
+                                    {grounded.length > 0 && (
+                                      <p className={`text-xs font-semibold ${theme.accentText}`}>
+                                        Grounded: {grounded.join(' · ')}
+                                      </p>
+                                    )}
+                                    {offTrack.length > 0 && (
+                                      <p
+                                        className={`text-xs font-semibold ${
+                                          theme.isDark ? 'text-amber-300' : 'text-rose-800'
+                                        }`}
+                                      >
+                                        Off-track / repair: {offTrack.join(' · ')}
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                               {entry.note && (
                                 <p className={`text-sm leading-relaxed ${theme.mutedText}`}>
                                   {entry.note}
@@ -817,7 +950,11 @@ export function PatternsView({
                         ? vibe === 'tactical'
                           ? 'border-violet-500/60 bg-violet-950/40 text-violet-100'
                           : 'border-violet-300 bg-violet-50 text-violet-950'
-                        : theme.activeChoice;
+                        : item.hasPositive
+                          ? vibe === 'tactical'
+                            ? 'border-emerald-500/60 bg-emerald-950/40 text-emerald-100'
+                            : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                          : theme.activeChoice;
 
                   return (
                     <button
@@ -889,25 +1026,57 @@ export function PatternsView({
                 })}
               </div>
 
-              <div className={`lg:col-span-4 border-t pt-5 lg:border-t-0 lg:border-l lg:pl-6 lg:pt-0 ${theme.dividerClass}`}>
-                <h3 className={`text-base font-bold ${theme.headingText}`}>
-                  How You Showed Up Before Bleeding
-                </h3>
-                {summary.helpfulResponsesInLateLuteal.length > 0 ? (
-                  <ul className={`mt-3 space-y-2.5 text-[15px] ${theme.bodyText}`}>
-                    {summary.helpfulResponsesInLateLuteal.map((r) => (
-                      <li key={r.label} className="flex items-center justify-between">
-                        <span>{r.label}</span>
-                        <span className={`font-mono text-sm font-semibold tabular-nums ${theme.accentText}`}>
-                          {r.count}x
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className={`mt-2 text-sm leading-relaxed ${theme.mutedText}`}>
-                    Tag how you showed up on tougher days to build a record of what lands well for her.
-                  </p>
+              <div className={`lg:col-span-4 border-t pt-5 lg:border-t-0 lg:border-l lg:pl-6 lg:pt-0 space-y-5 ${theme.dividerClass}`}>
+                <div>
+                  <h3 className={`text-base font-bold ${theme.headingText}`}>
+                    How You Showed Up Before Bleeding
+                  </h3>
+                  {summary.helpfulResponsesInLateLuteal.length > 0 ? (
+                    <ul className={`mt-3 space-y-2 text-[15px] ${theme.bodyText}`}>
+                      {summary.helpfulResponsesInLateLuteal.map((r) => (
+                        <li key={r.label} className="flex items-center justify-between gap-2">
+                          <span>{r.label}</span>
+                          <span className={`font-mono text-sm font-semibold tabular-nums ${theme.accentText}`}>
+                            {r.count}x
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className={`mt-2 text-sm leading-relaxed ${theme.mutedText}`}>
+                      Tag how you showed up on tougher days to build a record of what lands well for her.
+                    </p>
+                  )}
+                </div>
+
+                {summary.overallOffTrackResponses.length > 0 && (
+                  <div className={`border-t pt-4 ${theme.dividerClass}`}>
+                    <h4
+                      className={`text-sm font-bold ${
+                        theme.isDark ? 'text-amber-300' : 'text-rose-900'
+                      }`}
+                    >
+                      Off-Track &amp; Repair Follow-Through
+                    </h4>
+                    <p className={`mt-1 text-xs tabular-nums ${theme.mutedText}`}>
+                      {summary.offTrackDaysCount} off-track {summary.offTrackDaysCount === 1 ? 'day' : 'days'} ·{' '}
+                      {summary.repairRecoveryCount} followed by grounded repair
+                    </p>
+                    <ul className={`mt-2.5 space-y-1.5 text-sm ${theme.bodyText}`}>
+                      {summary.overallOffTrackResponses.map((r) => (
+                        <li key={r.label} className="flex items-center justify-between gap-2">
+                          <span>{r.label}</span>
+                          <span
+                            className={`font-mono text-xs font-semibold tabular-nums ${
+                              theme.isDark ? 'text-amber-300' : 'text-rose-800'
+                            }`}
+                          >
+                            {r.count}x
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
               </div>
             </div>
@@ -997,25 +1166,57 @@ export function PatternsView({
                 })}
               </div>
 
-              <div className={`lg:col-span-4 border-t pt-5 lg:border-t-0 lg:border-l lg:pl-6 lg:pt-0 ${theme.dividerClass}`}>
-                <h3 className={`text-base font-bold ${theme.headingText}`}>
-                  How You Showed Up
-                </h3>
-                {summary.overallHelpfulResponses.length > 0 ? (
-                  <ul className={`mt-3 space-y-2.5 text-[15px] ${theme.bodyText}`}>
-                    {summary.overallHelpfulResponses.map((r) => (
-                      <li key={r.label} className="flex items-center justify-between">
-                        <span>{r.label}</span>
-                        <span className={`font-mono text-sm font-semibold tabular-nums ${theme.accentText}`}>
-                          {r.count}x
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className={`mt-2 text-sm leading-relaxed ${theme.mutedText}`}>
-                    Tag how you showed up on busy or tired days to build a record of what lands well for her.
-                  </p>
+              <div className={`lg:col-span-4 border-t pt-5 lg:border-t-0 lg:border-l lg:pl-6 lg:pt-0 space-y-5 ${theme.dividerClass}`}>
+                <div>
+                  <h3 className={`text-base font-bold ${theme.headingText}`}>
+                    How You Showed Up
+                  </h3>
+                  {summary.overallHelpfulResponses.length > 0 ? (
+                    <ul className={`mt-3 space-y-2 text-[15px] ${theme.bodyText}`}>
+                      {summary.overallHelpfulResponses.map((r) => (
+                        <li key={r.label} className="flex items-center justify-between gap-2">
+                          <span>{r.label}</span>
+                          <span className={`font-mono text-sm font-semibold tabular-nums ${theme.accentText}`}>
+                            {r.count}x
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className={`mt-2 text-sm leading-relaxed ${theme.mutedText}`}>
+                      Tag how you showed up on busy or tired days to build a record of what lands well for her.
+                    </p>
+                  )}
+                </div>
+
+                {summary.overallOffTrackResponses.length > 0 && (
+                  <div className={`border-t pt-4 ${theme.dividerClass}`}>
+                    <h4
+                      className={`text-sm font-bold ${
+                        theme.isDark ? 'text-amber-300' : 'text-rose-900'
+                      }`}
+                    >
+                      Off-Track &amp; Repair Follow-Through
+                    </h4>
+                    <p className={`mt-1 text-xs tabular-nums ${theme.mutedText}`}>
+                      {summary.offTrackDaysCount} off-track {summary.offTrackDaysCount === 1 ? 'day' : 'days'} ·{' '}
+                      {summary.repairRecoveryCount} followed by grounded repair
+                    </p>
+                    <ul className={`mt-2.5 space-y-1.5 text-sm ${theme.bodyText}`}>
+                      {summary.overallOffTrackResponses.map((r) => (
+                        <li key={r.label} className="flex items-center justify-between gap-2">
+                          <span>{r.label}</span>
+                          <span
+                            className={`font-mono text-xs font-semibold tabular-nums ${
+                              theme.isDark ? 'text-amber-300' : 'text-rose-800'
+                            }`}
+                          >
+                            {r.count}x
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
               </div>
             </div>
@@ -1024,6 +1225,208 @@ export function PatternsView({
               Log a few days of check-ins to surface recurring symptom clusters, sleep signals, and support actions here.
             </div>
           )}
+        </section>
+      )}
+
+      {(summary.topPositiveCues.length > 0 ||
+        summary.topSensitiveCues.length > 0 ||
+        summary.topUpliftingMoods.length > 0 ||
+        summary.topSensitiveMoods.length > 0) && (
+        <section className={`rounded-xl border p-5 sm:p-7 ${theme.cardClass}`}>
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+            <div>
+              <h2 className={`font-display text-xl font-bold ${theme.headingText}`}>
+                Peak vs. Sensitive Signal Contrast
+              </h2>
+              <p className={`mt-1 text-base ${theme.bodyText}`}>
+                {lifeStage === 'standard'
+                  ? 'See how uplifting moods and high-energy days balance against sensitive or low-energy windows across the cycle.'
+                  : 'Compare her strongest uplifting, rested days against days with sensitive moods, sleep, or energy dips.'}
+              </p>
+            </div>
+            <span className={`font-mono text-sm font-semibold tabular-nums whitespace-nowrap ${theme.mutedText}`}>
+              {Math.max(summary.positiveDaysCount, summary.upliftingMoodDaysCount)} uplifting ·{' '}
+              {Math.max(summary.sensitiveDaysCount, summary.sensitiveMoodDaysCount)} sensitive days
+            </span>
+          </div>
+
+          <div className={`mt-5 grid grid-cols-1 gap-6 border-t pt-5 md:grid-cols-2 ${theme.dividerClass}`}>
+            <div className="space-y-4">
+              <div className="space-y-3">
+                <h3
+                  className={`text-sm font-bold ${
+                    theme.isDark ? 'text-emerald-300' : 'text-emerald-800'
+                  }`}
+                >
+                  Uplifting &amp; Warm Moods
+                </h3>
+                {summary.topUpliftingMoods.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {summary.topUpliftingMoods.slice(0, 4).map((item) => {
+                      const pct = Math.round(
+                        (item.count / Math.max(1, logs.length)) * 100
+                      );
+                      return (
+                        <div key={item.label} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className={`font-medium ${theme.headingText}`}>
+                              {item.label}
+                            </span>
+                            <span className={`font-mono text-xs font-semibold tabular-nums ${theme.mutedText}`}>
+                              {item.count}d ({pct}%)
+                            </span>
+                          </div>
+                          <div className={`h-2 w-full overflow-hidden rounded-full ${theme.progressTrack}`}>
+                            <div
+                              className={`h-full rounded-full ${
+                                theme.isDark ? 'bg-emerald-400' : 'bg-emerald-600'
+                              }`}
+                              style={{ width: `${Math.max(8, pct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className={`text-sm ${theme.mutedText}`}>
+                    Tap uplifting moods on good days to track emotional highs here.
+                  </p>
+                )}
+              </div>
+
+              <div className={`space-y-3 border-t pt-4 ${theme.dividerClass}`}>
+                <h3
+                  className={`text-sm font-bold ${
+                    theme.isDark ? 'text-emerald-300' : 'text-emerald-800'
+                  }`}
+                >
+                  Positive &amp; Energized Cues
+                </h3>
+                {summary.topPositiveCues.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {summary.topPositiveCues.slice(0, 4).map((item) => {
+                      const pct = Math.round(
+                        (item.count / Math.max(1, logs.length)) * 100
+                      );
+                      return (
+                        <div key={item.label} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className={`font-medium ${theme.headingText}`}>
+                              {item.label}
+                            </span>
+                            <span className={`font-mono text-xs font-semibold tabular-nums ${theme.mutedText}`}>
+                              {item.count}d ({pct}%)
+                            </span>
+                          </div>
+                          <div className={`h-2 w-full overflow-hidden rounded-full ${theme.progressTrack}`}>
+                            <div
+                              className={`h-full rounded-full ${
+                                theme.isDark ? 'bg-emerald-400' : 'bg-emerald-600'
+                              }`}
+                              style={{ width: `${Math.max(8, pct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className={`text-sm ${theme.mutedText}`}>
+                    Tap positive cues on energized days to see peak patterns here.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className={`space-y-4 md:border-l md:pl-6 ${theme.dividerClass}`}>
+              <div className="space-y-3">
+                <h3
+                  className={`text-sm font-bold ${
+                    theme.isDark ? 'text-amber-300' : 'text-rose-900'
+                  }`}
+                >
+                  Sensitive &amp; Heavy Moods
+                </h3>
+                {summary.topSensitiveMoods.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {summary.topSensitiveMoods.slice(0, 4).map((item) => {
+                      const pct = Math.round(
+                        (item.count / Math.max(1, logs.length)) * 100
+                      );
+                      return (
+                        <div key={item.label} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className={`font-medium ${theme.headingText}`}>
+                              {item.label}
+                            </span>
+                            <span className={`font-mono text-xs font-semibold tabular-nums ${theme.mutedText}`}>
+                              {item.count}d ({pct}%)
+                            </span>
+                          </div>
+                          <div className={`h-2 w-full overflow-hidden rounded-full ${theme.progressTrack}`}>
+                            <div
+                              className={`h-full rounded-full ${
+                                theme.isDark ? 'bg-rose-400' : 'bg-rose-600'
+                              }`}
+                              style={{ width: `${Math.max(8, pct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className={`text-sm ${theme.mutedText}`}>
+                    No sensitive or heavy moods logged yet.
+                  </p>
+                )}
+              </div>
+
+              <div className={`space-y-3 border-t pt-4 ${theme.dividerClass}`}>
+                <h3
+                  className={`text-sm font-bold ${
+                    theme.isDark ? 'text-amber-300' : 'text-amber-900'
+                  }`}
+                >
+                  Low Energy &amp; Sensitive Cues
+                </h3>
+                {summary.topSensitiveCues.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {summary.topSensitiveCues.slice(0, 4).map((item) => {
+                      const pct = Math.round(
+                        (item.count / Math.max(1, logs.length)) * 100
+                      );
+                      return (
+                        <div key={item.label} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className={`font-medium ${theme.headingText}`}>
+                              {item.label}
+                            </span>
+                            <span className={`font-mono text-xs font-semibold tabular-nums ${theme.mutedText}`}>
+                              {item.count}d ({pct}%)
+                            </span>
+                          </div>
+                          <div className={`h-2 w-full overflow-hidden rounded-full ${theme.progressTrack}`}>
+                            <div
+                              className={`h-full rounded-full ${
+                                theme.isDark ? 'bg-amber-400' : 'bg-amber-600'
+                              }`}
+                              style={{ width: `${Math.max(8, pct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className={`text-sm ${theme.mutedText}`}>
+                    No sensitive or low-energy cues logged yet.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
         </section>
       )}
 

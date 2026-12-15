@@ -1,5 +1,7 @@
 import type {
   AppVibe,
+  ConnectionStyleId,
+  ConnectionStylePreferences,
   CyclePhase,
   CycleSettings,
   CycleStartInfo,
@@ -7,14 +9,23 @@ import type {
   EnrichedMilestone,
   MilestonePreset,
   PartnerLifeStage,
+  PartnerPreferencesProfile,
   RelationshipMilestone,
 } from '../types/cycle';
+import {
+  DEFAULT_CONNECTION_STYLES,
+  getConnectionStyleOption,
+} from '../data/options';
 import {
   diffDays,
   estimateDayCycle,
   parseLocalDate,
   toLocalDateString,
 } from './cycleEngine';
+import {
+  buildMilestonePreferenceIdeas,
+  EMPTY_PREFERENCES_PROFILE,
+} from './preferencesMatcher';
 
 export const MILESTONE_PRESETS: MilestonePreset[] = [
   'Birthday',
@@ -168,17 +179,128 @@ export function getPlanningNudge(
   };
 }
 
+function getStyleMilestoneIdea(
+  style: ConnectionStyleId,
+  isBirthday: boolean,
+  phase: CyclePhase,
+  lifeStage: PartnerLifeStage
+): string {
+  const lowEnergyWindow =
+    lifeStage === 'perimenopause' ||
+    (lifeStage === 'standard' &&
+      (phase === 'Late Luteal' || phase === 'Menstrual'));
+  const eventWord = isBirthday ? 'birthday' : 'celebration';
+
+  switch (style) {
+    case 'words':
+      return lowEnergyWindow
+        ? `Words of Affirmation: Write a heartfelt, unhurried ${eventWord} letter sharing specific things you appreciate about her—meaningful without loud party pressure.`
+        : `Words of Affirmation: Pair your ${eventWord} plan with a genuine handwritten letter or specific spoken toast celebrating her.`;
+    case 'acts':
+      return lowEnergyWindow
+        ? `Acts of Service: Take 100% of ${eventWord} prep, meals, errands, and cleanup off her plate so she feels completely off-duty.`
+        : `Acts of Service: Handle every booking, route, and household chore ahead of time so her ${eventWord} feels effortless.`;
+    case 'time':
+      return lowEnergyWindow
+        ? `Quality Time: Keep the ${eventWord} cozy, unhurried, and completely phone-free at home or at a quiet spot with zero rush.`
+        : `Quality Time: Carve out dedicated, phone-free time together—like a scenic walk before dinner or an unhurried experience just for the two of you.`;
+    case 'touch':
+      return lowEnergyWindow
+        ? `Physical Touch: Offer a slow shoulder or foot rub and warm, zero-pressure closeness (checking in gently if she prefers cooler air or rest first).`
+        : `Physical Touch: Include affectionate closeness throughout the ${eventWord}—holding hands, dancing, or an unhurried shoulder rub afterward.`;
+    case 'gifts':
+      return lowEnergyWindow
+        ? `Thoughtful Gifts: Surprise her with one personal gift she mentioned plus comfort favorites (flowers, dark chocolate, or cozy loungewear) wrapped with a note.`
+        : `Thoughtful Gifts: Choose a meaningful gift tied to something she mentioned earlier this year, paired with fresh flowers or her favorite treat.`;
+  }
+}
+
 export function getCycleAwarePlanningTip(
   phase: CyclePhase,
   vibe: AppVibe,
   lifeStage: PartnerLifeStage = 'standard',
-  preset?: MilestonePreset
+  preset?: MilestonePreset,
+  connectionStyles?: ConnectionStylePreferences,
+  preferencesProfile: PartnerPreferencesProfile = EMPTY_PREFERENCES_PROFILE
+): {
+  title: string;
+  detail: string;
+  ideas: string[];
+  styleMatchLabel?: string;
+  preferenceNote?: string;
+} {
+  const isBirthday = preset === 'Birthday';
+  const baseTip = getBaseCycleAwarePlanningTip(phase, vibe, lifeStage, isBirthday);
+  const resolvedStyles = connectionStyles ?? DEFAULT_CONNECTION_STYLES;
+  const prefResult = buildMilestonePreferenceIdeas({
+    profile: preferencesProfile,
+    isBirthday,
+    phase,
+    lifeStage,
+    connectionStyles: resolvedStyles,
+  });
+
+  if (!connectionStyles) {
+    const fallbackIdeas = prefResult.idea
+      ? [prefResult.idea, ...baseTip.ideas].slice(0, 4)
+      : baseTip.ideas;
+    return {
+      ...baseTip,
+      ideas: fallbackIdeas,
+      preferenceNote: prefResult.preferenceNote,
+    };
+  }
+
+  const primaryOpt = getConnectionStyleOption(connectionStyles.primary);
+  const secondaryOpt = connectionStyles.secondary
+    ? getConnectionStyleOption(connectionStyles.secondary)
+    : null;
+
+  const prioritizedIdeas: string[] = [
+    getStyleMilestoneIdea(connectionStyles.primary, isBirthday, phase, lifeStage),
+  ];
+
+  if (prefResult.idea) {
+    prioritizedIdeas.push(prefResult.idea);
+  }
+
+  if (connectionStyles.secondary) {
+    prioritizedIdeas.push(
+      getStyleMilestoneIdea(
+        connectionStyles.secondary,
+        isBirthday,
+        phase,
+        lifeStage
+      )
+    );
+  }
+
+  for (const baseIdea of baseTip.ideas) {
+    if (prioritizedIdeas.length >= 4) break;
+    prioritizedIdeas.push(baseIdea);
+  }
+
+  return {
+    title: baseTip.title,
+    detail: baseTip.detail,
+    ideas: prioritizedIdeas,
+    styleMatchLabel: secondaryOpt
+      ? `Prioritizing ${primaryOpt.label} + ${secondaryOpt.label}`
+      : `Prioritizing ${primaryOpt.label}`,
+    preferenceNote: prefResult.preferenceNote,
+  };
+}
+
+function getBaseCycleAwarePlanningTip(
+  phase: CyclePhase,
+  vibe: AppVibe,
+  lifeStage: PartnerLifeStage,
+  isBirthday: boolean
 ): {
   title: string;
   detail: string;
   ideas: string[];
 } {
-  const isBirthday = preset === 'Birthday';
 
   if (lifeStage === 'postmenopause') {
     if (isBirthday) {
@@ -392,7 +514,9 @@ export function enrichMilestones(
   settings: CycleSettings,
   referenceDateStr: string,
   vibe: AppVibe,
-  lifeStage: PartnerLifeStage = 'standard'
+  lifeStage: PartnerLifeStage = 'standard',
+  connectionStyles: ConnectionStylePreferences = DEFAULT_CONNECTION_STYLES,
+  preferencesProfile: PartnerPreferencesProfile = EMPTY_PREFERENCES_PROFILE
 ): EnrichedMilestone[] {
   const logsByDate = new Map<string, DailyLog>();
   for (const log of logs) {
@@ -425,7 +549,14 @@ export function enrichMilestones(
               daysUntilNextPeriod: null,
             };
       const nudge = getPlanningNudge(occ.daysUntil, vibe);
-      const tip = getCycleAwarePlanningTip(est.phase, vibe, lifeStage, m.preset);
+      const tip = getCycleAwarePlanningTip(
+        est.phase,
+        vibe,
+        lifeStage,
+        m.preset,
+        connectionStyles,
+        preferencesProfile
+      );
       const isPlanned = m.plannedOccurrenceYear === occ.nextOccurrenceYear;
 
       return {
@@ -442,6 +573,8 @@ export function enrichMilestones(
         cycleTipTitle: tip.title,
         cycleTipDetail: tip.detail,
         cycleTipIdeas: tip.ideas,
+        styleMatchLabel: tip.styleMatchLabel,
+        preferenceNote: tip.preferenceNote,
       };
     })
     .sort((a, b) => a.daysUntil - b.daysUntil);
