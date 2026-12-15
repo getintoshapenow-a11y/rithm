@@ -1,6 +1,0 @@
-{
-  "name": "Rithm",
-  "description": "A private, thoughtful observation log for partners to recognize cycle patterns over time and show up with practical, grounded support.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
